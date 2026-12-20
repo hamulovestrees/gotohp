@@ -644,7 +644,9 @@
 					const input = h('input', { type: 'password', id: `slot-${slot.folder}-value`, placeholder: `oauth_token value for ${slot.short}`, autocomplete: 'off' });
 					const button = h('button', { type: 'button' }, `Connect ${slot.short}'s account`);
 					button.addEventListener('click', () => connectSlotAccount(slot, input));
-					card.append(h('div', { class: 'row' }, input, button));
+					const row = h('div', { class: 'row' });
+					row.append(input, button);
+					card.append(row);
 					box.append(card);
 				}
 			}
