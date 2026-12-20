@@ -159,6 +159,21 @@ export function createApp(config) {
 		}
 	}
 
+	// Put one folder's account into the ACCOUNT_MAP string, keeping the others.
+	function setAccountMap(raw, folder, email) {
+		const kept = String(raw || '')
+			.split(',')
+			.map((part) => part.trim())
+			.filter(Boolean)
+			.map((part) => {
+				const at = part.indexOf('=');
+				return at > 0 ? [part.slice(0, at).trim(), part.slice(at + 1).trim()] : null;
+			})
+			.filter((pair) => pair && pair[0] !== folder);
+		kept.push([folder, email]);
+		return kept.map(([f, e]) => `${f}=${e}`).join(',');
+	}
+
 	async function kjson(key, fallback) {
 		const raw = await kget(key);
 		if (!raw) return fallback;
@@ -305,7 +320,7 @@ export function createApp(config) {
 				commands: commands.slice(-10).reverse(),
 				device: { paired: Boolean(await kget('device_token_hash')) },
 				accounts: await kjson('accounts', { list: [], selected: '' }),
-				pendingCredential: Boolean(await kget('pending_cred')),
+				pendingCredential: Boolean(jsonOr(await kget('pending_cred'), null)?.value),
 				ownerEmail: (await kget('owner_email')) || '',
 				loginUrl: auth.loginUrl || null,
 				signoutUrl: auth.signoutUrl || null,
@@ -327,7 +342,7 @@ export function createApp(config) {
 				state: await kjson('state', {}),
 				commands: commands.slice(-10).reverse(),
 				accounts: await kjson('accounts', { list: [], selected: '' }),
-				pendingCredential: Boolean(await kget('pending_cred')),
+				pendingCredential: Boolean(jsonOr(await kget('pending_cred'), null)?.value),
 				server_time: now(),
 			});
 		}
@@ -461,7 +476,10 @@ export function createApp(config) {
 			const pendingCred = jsonOr(stored.pending_cred, null);
 			if (pendingCred?.value) {
 				lines.push(`CREDS ${b64(pendingCred.value)}`);
-				await kset('pending_cred', '');
+				// Keep only which folder it was for, so the result can be routed to
+				// that folder and the cookie itself is not held any longer.
+				if (pendingCred.folder) await ksetjson('pending_cred', { folder: pendingCred.folder, created_at: now() });
+				else await kset('pending_cred', '');
 			}
 
 			return text(`${lines.join('\n')}\n`);
@@ -533,7 +551,25 @@ export function createApp(config) {
 					const rest = text_.slice('CREDS_RESULT '.length);
 					const ok = rest.startsWith('ok');
 					const detail = rest.replace(/^(ok|fail)\s*/, '').slice(0, 300);
-					await pushEvent(ok ? 'upsert' : 'error', ok ? `Google account added: ${detail}` : `Google sign-in failed: ${detail}`);
+					const pending = jsonOr(await kget('pending_cred'), null);
+					const folder = typeof pending?.folder === 'string' && /^[a-z0-9-]{1,20}$/.test(pending.folder) ? pending.folder : '';
+					await kset('pending_cred', '');
+					let linked = '';
+					if (ok && folder) {
+						const email = (detail.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/) || [])[0] || '';
+						if (email && EMAIL.test(email)) {
+							const previous = await kjson('accounts', {});
+							const saved = { ...defaults(), ...(await kjson('settings', {})) };
+							saved.ACCOUNT_MAP = setAccountMap(saved.ACCOUNT_MAP, folder, email);
+							// Adding a credential selects it. Pin the account the other photos
+							// already used, so only the new folder moves to the new account.
+							const keep = str(previous?.selected, 120);
+							if (!saved.ACCOUNT && EMAIL.test(keep) && keep !== email) saved.ACCOUNT = keep;
+							await ksetjson('settings', saved);
+							linked = ` and linked /repo/${folder} to it`;
+						}
+					}
+					await pushEvent(ok ? 'upsert' : 'error', ok ? `Google account added${linked}: ${detail}` : `Google sign-in failed: ${detail}`);
 				}
 			}
 
@@ -550,12 +586,14 @@ export function createApp(config) {
 
 			const body = await request.json().catch(() => null);
 			const value = String(body?.value || '').trim();
+			const folder = String(body?.folder || '').trim().toLowerCase();
+			if (folder && !/^[a-z0-9-]{1,20}$/.test(folder)) return json({ error: 'folder must be a short lowercase name' }, 400);
 			if (value.length < 8) return json({ error: 'that does not look like an oauth_token value' }, 400);
 			if (value.length > 4096) return json({ error: 'that value is too long to be a cookie' }, 400);
 			if (/[\s\x00-\x1f\x7f]/.test(value)) return json({ error: 'the value contains whitespace or control characters' }, 400);
 
-			await ksetjson('pending_cred', { value, created_at: now() });
-			await pushEvent('upsert', 'Google sign-in handed to the relay');
+			await ksetjson('pending_cred', { value, folder, created_at: now() });
+			await pushEvent('upsert', folder ? `Google sign-in for ${folder} handed to the relay` : 'Google sign-in handed to the relay');
 			return json({ ok: true });
 		}
 

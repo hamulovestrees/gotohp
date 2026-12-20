@@ -180,10 +180,16 @@
 			ul.acct .badge.on { background: var(--accent); box-shadow: 0 0 0 3px #3ddc8422; }
 			ul.acct button { padding: 5px 10px; font-size: 12.5px; border-radius: 8px; }
 			.cleanup-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 8px; }
-			#cred-form { margin-top: 12px; }
-			#cred-form input[type="password"] {
-				width: 100%; font: 13px/1.4 var(--mono); color: var(--text); background: #0a1016;
-				border: 1px solid var(--line-strong); border-radius: 9px; padding: 8px 10px; margin-bottom: 8px;
+			.slot { border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-top: 12px; background: #ffffff04; }
+			.slot h4 { margin: 0 0 6px; font-size: 14px; font-weight: 640; }
+			.slot .to { font: 13px/1.4 var(--mono); color: var(--text); margin: 0 0 8px; word-break: break-all; }
+			.slot .to.unset { color: var(--dim); }
+			.slot .how { margin: 0 0 10px; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+			.slot a.btn { display: inline-block; padding: 7px 12px; font-size: 13px; text-decoration: none; }
+			.slot .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+			.slot input[type="password"] {
+				flex: 1 1 220px; font: 13px/1.4 var(--mono); color: var(--text); background: #0a1016;
+				border: 1px solid var(--line-strong); border-radius: 9px; padding: 8px 10px;
 			}
 			.token { display: block; margin-top: 10px; padding: 11px; border-radius: 10px; background: #070b10; border: 1px dashed var(--line-strong); word-break: break-all; color: var(--accent); }
 
@@ -269,18 +275,10 @@
 			</div>
 
 			<section class="card" id="accounts-card" style="margin-bottom: 14px">
-				<h3>Google Photos account</h3>
+				<h3>Google Photos accounts</h3>
 				<p class="small muted" id="accounts-state">checking…</p>
-				<ul class="acct" id="account-list"></ul>
-				<button id="signin-google" type="button" style="margin-top: 10px">Sign in with Google</button>
-				<div id="cred-form" class="hidden">
-					<p class="small muted" style="margin: 12px 0 8px">
-						Sign in to the Google account you want the photos in, then copy the <code>oauth_token</code>
-						cookie's value and paste it here. It goes straight to the relay and switches uploads to it.
-					</p>
-					<input type="password" id="cred-value" placeholder="oauth_token value" autocomplete="off" />
-					<button id="cred-save" type="button">Add this account</button>
-				</div>
+				<div id="account-slots"></div>
+				<ul class="acct" id="account-list" style="margin-top: 14px"></ul>
 			</section>
 
 			<section class="card" id="cleanup-card" style="margin-bottom: 14px">
@@ -608,14 +606,84 @@
 
 			// ------------------------------------------------------------- accounts
 
+			// One slot per phone folder. Each folder uploads as the account linked to
+			// it, so the photos never mix even though one relay holds them all.
+			const ACCOUNT_SLOTS = [
+				{ folder: 'mum', title: "Mom's account", short: 'Mom' },
+				{ folder: 'dad', title: "Dad's account", short: 'Dad' },
+			];
+
+			// Which folder goes to which account, read from the ACCOUNT_MAP setting.
+			function accountMap() {
+				const out = {};
+				const raw = String((data && data.settings && data.settings.ACCOUNT_MAP) || '');
+				for (const part of raw.split(',')) {
+					const at = part.indexOf('=');
+					if (at > 0) out[part.slice(0, at).trim()] = part.slice(at + 1).trim();
+				}
+				return out;
+			}
+
+			// Built once, so the once-a-minute refresh never wipes a pasted token.
+			function renderAccountSlots() {
+				const box = $('#account-slots');
+				if (box.childElementCount) return;
+				for (const slot of ACCOUNT_SLOTS) {
+					const card = h('div', { class: 'slot', id: `slot-${slot.folder}` });
+					card.append(h('h4', {}, slot.title));
+					card.append(h('p', { class: 'to unset', id: `slot-${slot.folder}-to` }, ''));
+					card.append(
+						h('p', { class: 'how' },
+							`Use a private window. Sign in to ${slot.short}'s Google account, open Embedded Setup and click "I agree". Press F12, open Application or Storage, then Cookies for accounts.google.com and copy the oauth_token value.`),
+					);
+					// A real link, not a script-opened window: a popup blocker cannot stop it.
+					card.append(
+						h('a', { class: 'btn', href: 'https://accounts.google.com/EmbeddedSetup', target: '_blank', rel: 'noopener noreferrer' },
+							`Open Google sign-in for ${slot.short}`),
+					);
+					const input = h('input', { type: 'password', id: `slot-${slot.folder}-value`, placeholder: `oauth_token value for ${slot.short}`, autocomplete: 'off' });
+					const button = h('button', { type: 'button' }, `Connect ${slot.short}'s account`);
+					button.addEventListener('click', () => connectSlotAccount(slot, input));
+					card.append(h('div', { class: 'row' }, input, button));
+					box.append(card);
+				}
+			}
+
+			async function connectSlotAccount(slot, input) {
+				const value = input.value.trim();
+				if (!value) return flash(`Paste the oauth_token value for ${slot.short} first.`, true);
+				const res = await api('/api/accounts/credential', {
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({ value, folder: slot.folder }),
+				});
+				if (!res.ok) return flash(res.body?.error || 'The relay refused that value.', true);
+				input.value = '';
+				flash(`Handed ${slot.short}'s sign-in to the relay. /repo/${slot.folder} links to ${slot.short}'s account within a minute.`);
+			}
+
 			function renderAccounts() {
+				renderAccountSlots();
 				const state = (live && live.accounts) || (data && data.accounts) || { list: [], selected: '' };
 				const accounts = state.list || [];
+				const map = accountMap();
 				const list = $('#account-list');
 				list.replaceChildren();
 
+				for (const slot of ACCOUNT_SLOTS) {
+					const line = $(`#slot-${slot.folder}-to`);
+					const email = map[slot.folder] || '';
+					line.textContent = email
+						? `Photos in /repo/${slot.folder} go to ${email}`
+						: `Photos in /repo/${slot.folder} are not linked to an account yet`;
+					line.className = `to${email ? '' : ' unset'}`;
+				}
+
+				const mapped = ACCOUNT_SLOTS.filter((s) => map[s.folder]).map((s) => `/repo/${s.folder} → ${map[s.folder]}`);
 				$('#accounts-state').textContent = accounts.length
-					? `New photos go to ${state.selected || accounts[0].email}.`
+					? mapped.length
+						? `Separate libraries: ${mapped.join(' · ')}. Any other folder goes to ${state.selected || accounts[0].email}.`
+						: `New photos go to ${state.selected || accounts[0].email}.`
 					: 'No Google account on the relay yet, so every upload fails. Add one below.';
 
 				for (const account of accounts) {
@@ -799,26 +867,6 @@
 					res.ok ? 'Pairing is open for ten minutes - the relay claims it on its next check-in.' : res.body?.error || 'That did not work.',
 					!res.ok,
 				);
-			});
-
-			$('#signin-google').addEventListener('click', () => {
-				window.open('https://accounts.google.com/EmbeddedSetup', '_blank', 'noopener');
-				$('#cred-form').classList.remove('hidden');
-				$('#cred-value').focus();
-			});
-
-			$('#cred-save').addEventListener('click', async () => {
-				const input = $('#cred-value');
-				const value = input.value.trim();
-				if (!value) return flash('Paste the oauth_token value first.', true);
-				const res = await api('/api/accounts/credential', {
-					method: 'POST',
-					headers: { 'content-type': 'application/json' },
-					body: JSON.stringify({ value }),
-				});
-				if (!res.ok) return flash(res.body?.error || 'The relay refused that value.', true);
-				input.value = '';
-				flash('Handed to the relay - it appears above within a minute.');
 			});
 
 			$('#signout').addEventListener('click', async () => {

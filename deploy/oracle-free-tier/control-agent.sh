@@ -125,6 +125,9 @@ valid_setting() {
 	EXCLUDE_PATTERN | ALBUM | ACCOUNT)
 		((${#value} <= 200)) && [[ $value =~ ^[A-Za-z0-9\ @._/-]*$ ]]
 		;;
+	ACCOUNT_MAP)
+		((${#value} <= 200)) && { [[ -z $value ]] || [[ $value =~ ^[A-Za-z0-9@._+/=-]+(,[A-Za-z0-9@._+/=-]+)*$ ]]; }
+		;;
 	*)
 		return 1
 		;;

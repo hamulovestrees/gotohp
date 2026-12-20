@@ -118,6 +118,14 @@ export const SETTINGS = [
     default: '',
     help: 'Restricts uploads to one stored account. Empty uses the selected one.',
   },
+  {
+    key: 'ACCOUNT_MAP',
+    label: 'One account per folder',
+    group: 'Upload',
+    type: 'text',
+    default: '',
+    help: 'Maps a phone folder to a Google account, e.g. mum=mum@gmail.com,dad=dad@gmail.com. The account card fills this in for you.',
+  },
 
   // ---- live photos ------------------------------------------------------
   {
@@ -227,6 +235,15 @@ export function validateValue(key, raw) {
 
   if (field.type === 'enum') {
     if (!field.options?.includes(text)) return { error: `${key} must be one of ${field.options?.join(', ')}` };
+    return { value: text };
+  }
+
+  // folder=email pairs: the one free-text setting that needs = and , .
+  if (key === 'ACCOUNT_MAP') {
+    if (text.length > 200) return { error: 'ACCOUNT_MAP is too long (200 characters max)' };
+    if (text && !/^[A-Za-z0-9._-]+=[A-Za-z0-9._%+@-]+(,[A-Za-z0-9._-]+=[A-Za-z0-9._%+@-]+)*$/.test(text)) {
+      return { error: 'ACCOUNT_MAP must look like folder=email,folder=email' };
+    }
     return { value: text };
   }
 
