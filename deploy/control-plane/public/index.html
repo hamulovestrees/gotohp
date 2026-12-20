@@ -182,8 +182,11 @@
 			.cleanup-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 8px; }
 			.slot { border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-top: 12px; background: #ffffff04; }
 			.slot h4 { margin: 0 0 6px; font-size: 14px; font-weight: 640; }
-			.slot .to { font: 13px/1.4 var(--mono); color: var(--text); margin: 0 0 8px; word-break: break-all; }
-			.slot .to.unset { color: var(--dim); }
+			.slot .conn { display: flex; align-items: center; gap: 8px; font: 13px/1.4 var(--mono); color: var(--text); margin: 0 0 8px; word-break: break-all; }
+			.slot .conn.unset { color: var(--dim); }
+			.slot .conn .badge { width: 8px; height: 8px; border-radius: 50%; background: #ffffff1a; flex: 0 0 auto; }
+			.slot .conn .badge.on { background: var(--accent); box-shadow: 0 0 0 3px #3ddc8422; }
+			.slot .conn .badge.warn { background: var(--warn); }
 			.slot .how { margin: 0 0 10px; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
 			.slot a.btn { display: inline-block; padding: 7px 12px; font-size: 13px; text-decoration: none; }
 			.slot .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
@@ -420,7 +423,7 @@
 				if (!res.ok) return gate(res.body?.detail || res.body?.error || 'Could not load the dashboard.', null);
 
 				data = res.body;
-				live = { activity: data.activity, events: data.events, state: data.state, server_time: data.server_time };
+				live = { activity: data.activity, events: data.events, state: data.state, accounts: data.accounts, accountMap: data.accountMap, server_time: data.server_time };
 				$('#gate').classList.add('hidden');
 				$('#app').classList.remove('hidden');
 				$('#whoami').textContent = data.ownerEmail || session.info?.email || '';
@@ -613,10 +616,14 @@
 				{ folder: 'dad', title: "Dad's account", short: 'Dad' },
 			];
 
-			// Which folder goes to which account, read from the ACCOUNT_MAP setting.
+			// Slots wait here after a token is sent, until the relay confirms them.
+			const slotPending = {};
+
+			// Which folder goes to which account. The live poll carries its own copy,
+			// so a freshly linked folder shows up without reloading the page.
 			function accountMap() {
 				const out = {};
-				const raw = String((data && data.settings && data.settings.ACCOUNT_MAP) || '');
+				const raw = String(live.accountMap !== undefined ? live.accountMap : (data && data.settings && data.settings.ACCOUNT_MAP) || '');
 				for (const part of raw.split(',')) {
 					const at = part.indexOf('=');
 					if (at > 0) out[part.slice(0, at).trim()] = part.slice(at + 1).trim();
@@ -631,7 +638,12 @@
 				for (const slot of ACCOUNT_SLOTS) {
 					const card = h('div', { class: 'slot', id: `slot-${slot.folder}` });
 					card.append(h('h4', {}, slot.title));
-					card.append(h('p', { class: 'to unset', id: `slot-${slot.folder}-to` }, ''));
+					const status = h('p', { class: 'conn unset', id: `slot-${slot.folder}-to` });
+					status.append(
+						h('span', { class: 'badge', id: `slot-${slot.folder}-badge` }),
+						h('span', { id: `slot-${slot.folder}-text` }, ''),
+					);
+					card.append(status);
 					card.append(
 						h('p', { class: 'how' },
 							`Use a private window. Sign in to ${slot.short}'s Google account, open Embedded Setup and click "I agree". Press F12, open Application or Storage, then Cookies for accounts.google.com and copy the oauth_token value.`),
@@ -661,7 +673,10 @@
 				});
 				if (!res.ok) return flash(res.body?.error || 'The relay refused that value.', true);
 				input.value = '';
+				slotPending[slot.folder] = true;
 				flash(`Handed ${slot.short}'s sign-in to the relay. /repo/${slot.folder} links to ${slot.short}'s account within a minute.`);
+				renderAccounts();
+				await tick();
 			}
 
 			function renderAccounts() {
@@ -673,12 +688,30 @@
 				list.replaceChildren();
 
 				for (const slot of ACCOUNT_SLOTS) {
-					const line = $(`#slot-${slot.folder}-to`);
 					const email = map[slot.folder] || '';
-					line.textContent = email
-						? `Photos in /repo/${slot.folder} go to ${email}`
-						: `Photos in /repo/${slot.folder} are not linked to an account yet`;
-					line.className = `to${email ? '' : ' unset'}`;
+					// The relay's own account list is the proof the credential is stored.
+					const known = Boolean(email && accounts.some((a) => String(a.email).toLowerCase() === email.toLowerCase()));
+					if (email) slotPending[slot.folder] = false;
+					const line = $(`#slot-${slot.folder}-to`);
+					const badge = $(`#slot-${slot.folder}-badge`);
+					const text = $(`#slot-${slot.folder}-text`);
+					if (email && known) {
+						badge.className = 'badge on';
+						text.textContent = `Connected as ${email} - photos in /repo/${slot.folder} go to this account.`;
+						line.className = 'conn';
+					} else if (email) {
+						badge.className = 'badge warn';
+						text.textContent = `Linked to ${email}, but the relay does not list that account yet. Wait a minute or reload.`;
+						line.className = 'conn unset';
+					} else if (slotPending[slot.folder]) {
+						badge.className = 'badge warn';
+						text.textContent = `Adding ${slot.short}'s account on the relay. This can take up to a minute.`;
+						line.className = 'conn unset';
+					} else {
+						badge.className = 'badge';
+						text.textContent = `Not connected yet - photos in /repo/${slot.folder} wait until an account is connected.`;
+						line.className = 'conn unset';
+					}
 				}
 
 				const mapped = ACCOUNT_SLOTS.filter((s) => map[s.folder]).map((s) => `/repo/${s.folder} → ${map[s.folder]}`);
@@ -815,6 +848,7 @@
 					return;
 				}
 				data.settings = res.body.settings;
+				live.accountMap = data.settings.ACCOUNT_MAP || '';
 				dirty = false;
 				note('Saved. The VM picks this up within a minute.', 'good');
 				renderSettings();

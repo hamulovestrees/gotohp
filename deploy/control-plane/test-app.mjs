@@ -285,6 +285,48 @@ await test('accounts: credential is delivered once, selection is a command', asy
 	assert.match(after, /CMD \w+ creds-set old@example\.com/);
 });
 
+await test('folder credentials link the folder to its account and show up live', async () => {
+	const { app } = makeApp();
+	const issued = await app(post('/api/device/token', {}, 'application/json', { origin: ORIGIN }), {});
+	const { token } = await issued.json();
+	const auth = { authorization: `Bearer ${token}` };
+	const poll = async () => (await app(post('/api/device/poll', 'agent=1\n', 'text/plain', auth), {})).text();
+
+	// A bad folder name is refused before anything is stored.
+	assert.equal(
+		(await app(post('/api/accounts/credential', { value: 'a'.repeat(40), folder: 'Bad Folder;' }, 'application/json', { origin: ORIGIN }), {})).status,
+		400,
+	);
+
+	const link = async (folder, tokenValue, email) => {
+		assert.equal((await app(post('/api/accounts/credential', { value: tokenValue, folder }, 'application/json', { origin: ORIGIN }), {})).status, 200);
+		assert.match(await poll(), /^CREDS /m);
+		await app(
+			post(
+				'/api/device/result',
+				`CREDS_RESULT ok \u2713 Account ${email} connected and selected\nACCOUNTS {"list":[{"email":"${email}","selected":true},{"email":"me@example.com","selected":false}]}\n`,
+				'text/plain',
+				auth,
+			),
+			{},
+		);
+	};
+
+	assert.equal((await (await app(req('/api/activity'), {})).json()).accountMap, '');
+	await link('mum', 'b'.repeat(40), 'mum@gmail.com');
+	let live = await (await app(req('/api/activity'), {})).json();
+	assert.equal(live.accountMap, 'mum=mum@gmail.com');
+	assert.equal(live.accounts.list[0].email, 'mum@gmail.com');
+
+	await link('dad', 'c'.repeat(40), 'dad.one+tag@googlemail.com');
+	live = await (await app(req('/api/activity'), {})).json();
+	assert.equal(live.accountMap, 'mum=mum@gmail.com,dad=dad.one+tag@googlemail.com');
+
+	const dashboard = await (await app(req('/api/dashboard'), {})).json();
+	assert.equal(dashboard.accountMap, live.accountMap);
+	assert.equal(dashboard.settings.ACCOUNT_MAP, live.accountMap);
+});
+
 await test('history can be deleted, one entry or all of it, and the relay can clear its logs', async () => {
 	const { app } = makeApp();
 	const issued = await app(post('/api/device/token', {}, 'application/json', { origin: ORIGIN }), {});

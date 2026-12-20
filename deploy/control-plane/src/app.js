@@ -313,6 +313,7 @@ export function createApp(config) {
 
 			return json({
 				settings,
+				accountMap: settings.ACCOUNT_MAP || '',
 				schema: SETTINGS,
 				state: await kjson('state', {}),
 				activity: await kjson('activity', {}),
@@ -336,12 +337,14 @@ export function createApp(config) {
 
 			const events = await kjson('events', []);
 			const commands = await kjson('commands', []);
+			const settings = { ...defaults(), ...(await kjson('settings', {})) };
 			return json({
 				activity: await kjson('activity', {}),
 				events: events.slice().reverse(),
 				state: await kjson('state', {}),
 				commands: commands.slice(-10).reverse(),
 				accounts: await kjson('accounts', { list: [], selected: '' }),
+				accountMap: settings.ACCOUNT_MAP || '',
 				pendingCredential: Boolean(jsonOr(await kget('pending_cred'), null)?.value),
 				server_time: now(),
 			});
