@@ -93,7 +93,8 @@ mean editing a repository secret.
 
 1. **Sign in with Google** opens Embedded Setup in a new tab.
 2. Sign in as the account you want the photos in, then copy the `oauth_token`
-   cookie's value.
+   cookie's value. It starts with `oauth2_4/` (sometimes `oauth2_1/`). The page
+   may keep loading forever; that is normal. It is single-use and short-lived.
 3. Paste it into the dashboard. It is queued, delivered to the VM exactly once,
    applied with `gotohp-cli creds add -` as the sync user, and then deleted from
    the control plane.

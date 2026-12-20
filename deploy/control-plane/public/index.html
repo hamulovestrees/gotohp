@@ -646,7 +646,7 @@
 					card.append(status);
 					card.append(
 						h('p', { class: 'how' },
-							`Use a private window. Sign in to ${slot.short}'s Google account, open Embedded Setup and click "I agree". Press F12, open Application or Storage, then Cookies for accounts.google.com and copy the oauth_token value.`),
+							`Use a private window. Sign in to ${slot.short}'s Google account, open Embedded Setup and click "I agree". Press F12, open Application or Storage, then Cookies for accounts.google.com and copy the oauth_token value. It starts with oauth2_4/. The page may keep loading forever; that is normal. Paste it right away: it works once and expires fast.`),
 					);
 					// A real link, not a script-opened window: a popup blocker cannot stop it.
 					card.append(
